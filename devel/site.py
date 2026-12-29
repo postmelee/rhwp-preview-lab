@@ -56,6 +56,14 @@ def stamp(source, sha):
     metadata = {'sha': valid_sha(sha), 'recipe': recipe(), 'profile': 'release', 'pwa': False,
                 'run_id': os.environ['GITHUB_RUN_ID'], 'attempt': os.environ['GITHUB_RUN_ATTEMPT'],
                 'built_at': dt.datetime.now(dt.timezone.utc).isoformat(), 'base': BASE}
+    if os.environ.get('WASM_PRODUCER_SHA'):
+        package = Path(source) / 'pkg/rhwp_bg.wasm'
+        metadata['wasm'] = {
+            'producer_sha': valid_sha(os.environ['WASM_PRODUCER_SHA']),
+            'producer_run_id': os.environ['WASM_PRODUCER_RUN'],
+            'reused': os.environ['WASM_REUSED'] == 'true',
+            'sha256': hashlib.sha256(package.read_bytes()).hexdigest(),
+        }
     metadata['last_pr'] = find_last_pr(sha)
     pr = metadata['last_pr']
     pr_label = '<span id="preview-pr">PR 미확인</span>'
@@ -122,6 +130,10 @@ def validate(dist, sha, key, run_id, attempt):
     wasm = [p for p in files if p.endswith('.wasm')]
     if not wasm:
         raise ValueError('missing WASM')
+    if 'wasm' in metadata:
+        engine = [dist / name for name in wasm if Path(name).name.startswith('rhwp_bg-')]
+        if len(engine) != 1 or hashlib.sha256(engine[0].read_bytes()).hexdigest() != metadata['wasm']['sha256']:
+            raise ValueError('Studio WASM differs from the verified package')
     for name in wasm:
         with (dist / name).open('rb') as source:
             if source.read(4) != b'\0asm':

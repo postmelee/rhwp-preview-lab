@@ -10,7 +10,7 @@ Issue: [#8](https://github.com/postmelee/rhwp-preview-lab/issues/8). 현재 상�
 
 PR 링크는 실행 중인 source SHA에 실제 반영된 devel 병합 PR이다. 직접 커밋이면 최대 20개 first-parent 후보에서 찾고 `+N commits`를 덧붙인다. API 제한/오류 또는 확정할 수 없는 이력은 `PR 미확인`이다. 이 부가 정보 실패는 배포를 중단하지 않으며, SHA가 실제 버전의 기준이다. [구현·검증 기록](FOOTER.md).
 
-수동 갱신: Actions → Devel Pages → Run workflow → main. `force=false`는 즉시 변경을 조회하며 동일 버전과 실패 재시도 간격을 존중한다. `force=true`는 현재 upstream devel을 다시 빌드한다. 진행 중 빌드가 있으면 기다린다. GitHub의 단일 대기 슬롯은 후속 예약 실행에 의해 교체될 수 있으므로, 수동 실행이 cancelled가 되었다면 진행 중 빌드 종료 후 다시 요청한다.
+수동 갱신: Actions → Devel Pages → Run workflow → main. `force=false`는 즉시 변경을 조회하며 동일 버전과 실패 재시도 간격을 존중한다. `force=true`는 현재 upstream devel로 사이트를 다시 빌드한다. `fresh_wasm=true`는 사이트 갱신과 함께 WASM을 새로 컴파일한다. 진행 중 빌드가 있으면 기다린다. GitHub의 단일 대기 슬롯은 후속 예약 실행에 의해 교체될 수 있으므로, 수동 실행이 cancelled가 되었다면 진행 중 빌드 종료 후 다시 요청한다.
 
 ## 비용·사용량
 
@@ -18,7 +18,9 @@ PR 링크는 실행 중인 source SHA에 실제 반영된 devel 병합 PR이다.
 - 예약 목표는 매시 2,7,…,57분이다. 하루 288회/30일 8,640회 조회지만 빌드와 배포는 변경 또는 재시도 시에만 한다.
 - SHA가 같으면 작은 Python gate job만 실행한다. 운영 Pages artifact는 처리 종료 후 현재 run의 해당 artifact만 삭제한다. PR artifact와 정리 실패 시 남은 artifact는 1일, 브라우저 검증 증적은 3일 보관한다.
 - `main`의 운영 빌드에서만 Cargo 레지스트리 인덱스와 압축 파일, Git 의존성 DB와 `source/target/devel-pages`를 캐시한다. 실행 환경의 OS·아키텍처, Rust 버전, WASM 빌드 프로필, 루트 `Cargo.lock`과 `Cargo.toml`을 키에 반영한다. 캐시가 없으면 새로 빌드하고 성공 시 저장한다.
-- `force=true`로 다시 빌드할 때도 Cargo 캐시를 사용할 수 있다. 캐시 사용 여부와 관계없이 선택한 SHA에서 WASM 빌드와 최적화, Studio 빌드와 브라우저 검증을 실행한다. 캐시를 새로 만들려면 워크플로의 `devel-pages-cargo-v1` 접두사 버전을 올린다.
+- `force=true`로 사이트를 갱신할 때도 WASM 재사용을 허용한다. 운영 빌드는 rhwp의 `scripts/ci_render_build_cache.py`가 계산한 WASM 입력과 미리보기 빌드 설정이 모두 일치해야 패키지를 재사용한다. Rust 도구, wasm-pack 바이너리, 실행 이미지와 추적 파일을 대조한다. 현재 upstream이 제외하는 `rhwp-studio/`, `mydocs/pr/`, `mydocs/orders/`, `mydocs/plans/`가 Cargo 의존성에 있으면 패키지를 저장하지 않는다.
+- 운영 `main`에서 만든 패키지만 브라우저 검사 통과 후 저장한다. 복원 시 생성 출처, 파일 목록과 해시, 표준 release 설정과 wasm-opt 실행 기록을 검사한다. 불일치·누락·PR 검증·`fresh_wasm=true`일 때는 Cargo로 빌드한다. 기존 Cargo 캐시는 계속 사용할 수 있다.
+- Studio와 브라우저 검사는 매번 새로 실행한다. 공개 `build.json`에서 `sha`와 `run_id`는 현재 사이트를 가리킨다. `wasm`의 `producer_sha`, `producer_run_id`, `reused`, `sha256`으로 원본과 재사용 여부를 확인한다. 복원 오류가 반복되면 워크플로의 WASM 저장·복원 키 접두사 버전을 함께 올린다.
 - 동일 SHA 실패는 한 시간 후 재시도한다. 새 SHA와 수동 force는 즉시 시도할 수 있다.
 - 실제 갱신 시간은 예약 지연 + runner 대기 + release 빌드 + 배포 시간이다. GitHub schedule은 정확한 5분 SLA가 아니며, 공개 저장소에 60일 동안 활동이 없으면 비활성화될 수 있다.
 - Pages 및 artifact 저장량은 GitHub 정책을 따른다. 정적 산출물은 100MiB로 제한하며, 사용자 파일은 사이트 배포물에 넣지 않는다.

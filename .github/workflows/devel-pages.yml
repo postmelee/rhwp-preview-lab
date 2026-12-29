@@ -8,6 +8,10 @@ on:
         description: Rebuild current devel even if unchanged or in retry cooldown
         type: boolean
         default: false
+      fresh_wasm:
+        description: Force a fresh WASM compilation and site rebuild
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths: ['devel/**', '.github/workflows/devel-pages.yml']
@@ -39,7 +43,7 @@ jobs:
       - id: gate
         env:
           GH_TOKEN: ${{ github.token }}
-          FORCE: ${{ inputs.force || false }}
+          FORCE: ${{ inputs.force || inputs.fresh_wasm || false }}
         run: python3 devel/control.py gate
   check:
     cache-mode: none
@@ -113,10 +117,31 @@ jobs:
           tar -xzf "$archive.tar.gz" "$archive/wasm-pack"
           test "$("$PWD/$archive/wasm-pack" --version)" = "wasm-pack $version"
           echo "$PWD/$archive" >> "$GITHUB_PATH"
-      # Use GitHub's trigger-specific cache permissions. Only production builds
-      # share Cargo inputs and target files. Always rebuild and verify the site.
-      - name: Cache Cargo dependencies and WASM target
+      - name: Identify release WASM inputs
+        id: inputs_wasm
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        working-directory: source
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          if key=$(python3 scripts/ci_render_build_cache.py key --kind wasm); then
+            echo "$key" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore exact WASM product
+        id: product
+        if: steps.inputs_wasm.outputs.key != '' && !inputs.fresh_wasm
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: wasm-product
+          key: devel-pages-v1-${{ env.RECIPE }}-${{ steps.inputs_wasm.outputs.key }}
+      - name: Verify WASM producer, inputs and package
+        id: verified
+        if: steps.product.outputs.cache-hit == 'true'
+        continue-on-error: true
+        working-directory: source
+        run: python3 ../harness/devel/wasm_product.py
+      - name: Cache Cargo dependencies and WASM target
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.verified.outputs.reused != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -125,11 +150,27 @@ jobs:
             ~/.cargo/git/db
             ${{ env.CARGO_TARGET_DIR }}
           key: devel-pages-cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-wasm32-release-${{ hashFiles('source/Cargo.lock', 'source/Cargo.toml') }}
-      - name: Build exact source without deployment credentials
+      - name: Compile and optimize release WASM
+        if: steps.verified.outputs.reused != 'true'
         working-directory: source
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          scripts/wasm-pack-locked.sh --target web --out-dir pkg --release
+          python3 scripts/measure_render_diff_wasm.py --profile release --build-mode standard
+          python3 scripts/verify_release_wasm.py --manifest output/render-diff-build/build.json --package-dir pkg
+      - name: Record release WASM and check Cargo dependencies
+        id: record
+        if: steps.inputs_wasm.outputs.key != '' && steps.verified.outputs.reused != 'true' && steps.product.outputs.cache-hit != 'true'
+        continue-on-error: true
+        working-directory: source
+        run: python3 scripts/ci_render_build_cache.py record --kind wasm --bundle ../wasm-product
+      - name: Build Studio and verify packaged WASM
+        working-directory: source
+        env:
+          WASM_PRODUCER_SHA: ${{ steps.verified.outputs.producer || env.SOURCE_SHA }}
+          WASM_PRODUCER_RUN: ${{ steps.verified.outputs.run || github.run_id }}
+          WASM_REUSED: ${{ steps.verified.outputs.reused || 'false' }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           python3 ../harness/devel/site.py prepare . "$SOURCE_SHA"
           npm --prefix rhwp-studio ci --no-audit
           npm --prefix rhwp-studio run build -- --config vite.devel.config.ts
@@ -144,6 +185,13 @@ jobs:
         run: |
           RHWP_SOURCE=source node --test harness/devel/tests/smoke.test.mjs
           node harness/devel/smoke.mjs source
+      - name: Save WASM product after browser verification
+        if: steps.record.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: wasm-product
+          key: devel-pages-v1-${{ env.RECIPE }}-${{ steps.inputs_wasm.outputs.key }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:

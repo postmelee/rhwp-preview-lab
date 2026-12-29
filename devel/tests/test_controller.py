@@ -187,6 +187,25 @@ class StaticTests(unittest.TestCase):
         self.assertEqual(self.validate()['source_sha'], SHA)
         self.assertIn('data-source-sha="' + SHA, (self.dist / 'index.html').read_text())
 
+    def test_producer_is_separate_from_site_and_dist_must_match(self):
+        package = self.root / 'pkg'
+        package.mkdir()
+        engine = self.dist / 'rhwp_bg-test.wasm'
+        engine.write_bytes(b'\0asm\x01\0\0\0')
+        (package / 'rhwp_bg.wasm').write_bytes(engine.read_bytes())
+        env = {'GITHUB_RUN_ID': '1', 'GITHUB_RUN_ATTEMPT': '2', 'WASM_PRODUCER_RUN': '42',
+               'WASM_PRODUCER_SHA': 'c' * 40, 'WASM_REUSED': 'true'}
+        with patch.dict(os.environ, env), patch.object(site, 'find_last_pr', return_value=None):
+            site.stamp(self.root, SHA)
+        self.validate()
+        metadata = json.loads((self.dist / 'build.json').read_text())
+        self.assertEqual(metadata['sha'], SHA)
+        self.assertEqual(metadata['wasm']['producer_sha'], 'c' * 40)
+        self.assertTrue(metadata['wasm']['reused'])
+        engine.write_bytes(b'\0asm\x01\0\0\0changed')
+        with self.assertRaisesRegex(ValueError, 'differs'):
+            self.validate()
+
     def test_other_run_sha_rejected(self):
         with self.assertRaises(ValueError):
             self.validate('c' * 40)
