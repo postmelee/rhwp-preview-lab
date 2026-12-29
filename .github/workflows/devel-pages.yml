@@ -15,12 +15,12 @@ on:
     branches: [main]
     paths: ['devel/**', '.github/workflows/devel-pages.yml']
 permissions: {}
-cache-mode: none
 concurrency:
   group: devel-pages-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'production' }}
   cancel-in-progress: false
 jobs:
   gate:
+    cache-mode: none
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -42,6 +42,7 @@ jobs:
           FORCE: ${{ inputs.force || false }}
         run: python3 devel/control.py gate
   check:
+    cache-mode: none
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -112,6 +113,18 @@ jobs:
           tar -xzf "$archive.tar.gz" "$archive/wasm-pack"
           test "$("$PWD/$archive/wasm-pack" --version)" = "wasm-pack $version"
           echo "$PWD/$archive" >> "$GITHUB_PATH"
+      # Use GitHub's trigger-specific cache permissions. Only production builds
+      # share Cargo inputs and target files. Always rebuild and verify the site.
+      - name: Cache Cargo dependencies and WASM target
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ${{ env.CARGO_TARGET_DIR }}
+          key: devel-pages-cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-wasm32-release-${{ hashFiles('source/Cargo.lock', 'source/Cargo.toml') }}
       - name: Build exact source without deployment credentials
         working-directory: source
         run: |
@@ -141,6 +154,7 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
   publish:
+    cache-mode: none
     needs: [gate, build]
     if: >-
       always() && !cancelled() && github.event_name != 'pull_request' &&
@@ -187,6 +201,7 @@ jobs:
           RECIPE: ${{ needs.gate.outputs.recipe }}
         run: python3 devel/control.py verify
   finish:
+    cache-mode: none
     needs: [gate, build, publish]
     if: always() && needs.gate.outputs.deployment != ''
     runs-on: ubuntu-latest

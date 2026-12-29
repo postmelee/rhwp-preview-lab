@@ -16,7 +16,9 @@ PR 링크는 실행 중인 source SHA에 실제 반영된 devel 병합 PR이다.
 
 - 공개 저장소의 표준 Linux GitHub-hosted runner를 쓴다. 유료 larger runner나 Cloudflare API는 사용하지 않는다.
 - 예약 목표는 매시 2,7,…,57분이다. 하루 288회/30일 8,640회 조회지만 빌드와 배포는 변경 또는 재시도 시에만 한다.
-- SHA가 같으면 작은 Python gate job만 실행한다. 운영 Pages artifact는 처리 종료 후 현재 run의 해당 artifact만 삭제한다. PR artifact와 정리 실패 시 남은 artifact는 1일, 브라우저 검증 증적은 3일 보관한다. 캐시는 초기 버전에서 사용하지 않는다.
+- SHA가 같으면 작은 Python gate job만 실행한다. 운영 Pages artifact는 처리 종료 후 현재 run의 해당 artifact만 삭제한다. PR artifact와 정리 실패 시 남은 artifact는 1일, 브라우저 검증 증적은 3일 보관한다.
+- `main`의 운영 빌드에서만 Cargo 레지스트리 인덱스와 압축 파일, Git 의존성 DB와 `source/target/devel-pages`를 캐시한다. 실행 환경의 OS·아키텍처, Rust 버전, WASM 빌드 프로필, 루트 `Cargo.lock`과 `Cargo.toml`을 키에 반영한다. 캐시가 없으면 새로 빌드하고 성공 시 저장한다.
+- `force=true`로 다시 빌드할 때도 Cargo 캐시를 사용할 수 있다. 캐시 사용 여부와 관계없이 선택한 SHA에서 WASM 빌드와 최적화, Studio 빌드와 브라우저 검증을 실행한다. 캐시를 새로 만들려면 워크플로의 `devel-pages-cargo-v1` 접두사 버전을 올린다.
 - 동일 SHA 실패는 한 시간 후 재시도한다. 새 SHA와 수동 force는 즉시 시도할 수 있다.
 - 실제 갱신 시간은 예약 지연 + runner 대기 + release 빌드 + 배포 시간이다. GitHub schedule은 정확한 5분 SLA가 아니며, 공개 저장소에 60일 동안 활동이 없으면 비활성화될 수 있다.
 - Pages 및 artifact 저장량은 GitHub 정책을 따른다. 정적 산출물은 100MiB로 제한하며, 사용자 파일은 사이트 배포물에 넣지 않는다.
@@ -63,7 +65,7 @@ gh workflow disable devel-pages.yml -R postmelee/rhwp-preview-lab
 ```sh
 python3 -m unittest discover -s devel/tests -v
 node --test devel/tests/status.test.mjs
-actionlint -ignore 'unexpected key "cache-mode" for "workflow" section' .github/workflows/devel-pages.yml
+actionlint -ignore 'unexpected key "cache-mode" for "job" section' .github/workflows/devel-pages.yml
 node --check devel/smoke.mjs
 node --check devel/smoke-ui.mjs
 # source/rhwp-studio 에 npm ci를 마친 후 (CHROME_PATH로 Chrome 경로 지정 가능):
