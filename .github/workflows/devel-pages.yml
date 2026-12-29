@@ -87,6 +87,11 @@ jobs:
           ref: ${{ env.SOURCE_SHA }}
           path: source
           persist-credentials: false
+          # Match upstream's WASM checkout. PR review artifacts are not build inputs.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/mydocs/pr/assets/
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.15.0'
@@ -95,8 +100,18 @@ jobs:
         run: node --test harness/devel/tests/status.test.mjs
       - name: Install pinned release tools
         run: |
+          set -euo pipefail
           rustup toolchain install 1.93.1 --profile minimal --target wasm32-unknown-unknown
-          cargo install wasm-pack --version 0.15.0 --locked
+          version=0.15.0
+          archive="wasm-pack-v${version}-x86_64-unknown-linux-musl"
+          sha256=c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --retry-all-errors --max-time 90 \
+            -o "$archive.tar.gz" "https://github.com/wasm-bindgen/wasm-pack/releases/download/v$version/$archive.tar.gz"
+          echo "$sha256  $archive.tar.gz" | sha256sum --check -
+          tar -xzf "$archive.tar.gz" "$archive/wasm-pack"
+          test "$("$PWD/$archive/wasm-pack" --version)" = "wasm-pack $version"
+          echo "$PWD/$archive" >> "$GITHUB_PATH"
       - name: Build exact source without deployment credentials
         working-directory: source
         run: |
