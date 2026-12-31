@@ -78,7 +78,7 @@ jobs:
       SOURCE_SHA: ${{ needs.gate.outputs.sha || needs.check.outputs.sha }}
       RECIPE: ${{ needs.gate.outputs.recipe || needs.check.outputs.recipe }}
       RUSTUP_TOOLCHAIN: 1.93.1
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
       GIT_LFS_SKIP_SMUDGE: '1'
       CARGO_TARGET_DIR: ${{ github.workspace }}/source/target/devel-pages
       RHWP_WITHOUT_HWPCTRL: '1'
